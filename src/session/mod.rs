@@ -85,11 +85,24 @@ fn get_app_dir_path() -> Result<PathBuf> {
         .join(APP_DIR_NAME_LINUX);
 
     #[cfg(not(target_os = "linux"))]
-    let dir = dirs::home_dir()
+    let dir = home_dir()
         .ok_or_else(|| anyhow::anyhow!("Cannot find home directory"))?
         .join(APP_DIR_NAME_OTHER);
 
     Ok(dir)
+}
+
+/// Returns the user's home directory, respecting `HOME` on all platforms.
+/// On Windows, MSYS2 sets `HOME` which `dirs::home_dir()` ignores (it uses
+/// `USERPROFILE`). This helper checks `HOME` first on Windows.
+pub fn home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            return Some(PathBuf::from(home));
+        }
+    }
+    dirs::home_dir()
 }
 
 /// Detect the first-launch case where a debug build is being run on a
@@ -113,12 +126,12 @@ pub fn debug_namespace_drift() -> Option<(PathBuf, PathBuf)> {
     #[cfg(target_os = "linux")]
     let release_dir = dirs::config_dir()?.join("agent-of-empires");
     #[cfg(not(target_os = "linux"))]
-    let release_dir = dirs::home_dir()?.join(".agent-of-empires");
+    let release_dir = home_dir()?.join(".agent-of-empires");
 
     #[cfg(target_os = "linux")]
     let dev_dir = dirs::config_dir()?.join(APP_DIR_NAME_LINUX);
     #[cfg(not(target_os = "linux"))]
-    let dev_dir = dirs::home_dir()?.join(APP_DIR_NAME_OTHER);
+    let dev_dir = home_dir()?.join(APP_DIR_NAME_OTHER);
 
     let release_populated = fs::read_dir(&release_dir)
         .map(|mut entries| entries.next().is_some())

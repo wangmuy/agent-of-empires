@@ -4,8 +4,8 @@
 //! implementation lives in [`PairedTerminal`] and the public types are thin
 //! wrappers that fix the tmux name prefix and the log-message label.
 
+use super::tmux_command;
 use anyhow::{bail, Result};
-use std::process::Command;
 
 use super::utils::{
     append_clipboard_passthrough_args, append_mouse_on_args, append_pane_base_index_args,
@@ -68,7 +68,7 @@ impl PairedTerminal {
             return exists;
         }
 
-        Command::new("tmux")
+        tmux_command()
             .args(["has-session", "-t", &self.name])
             .output()
             .map(|o| o.status.success())
@@ -98,7 +98,7 @@ impl PairedTerminal {
             append_clipboard_passthrough_args(&mut args, &self.name);
         }
 
-        let output = Command::new("tmux").args(&args).output()?;
+        let output = tmux_command().args(&args).output()?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -126,7 +126,7 @@ impl PairedTerminal {
             process::kill_process_tree(pane_pid);
         }
 
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["kill-session", "-t", &self.name])
             .output()?;
 
@@ -150,12 +150,12 @@ impl PairedTerminal {
         }
 
         if std::env::var("TMUX").is_ok() {
-            let status = Command::new("tmux")
+            let status = tmux_command()
                 .args(["switch-client", "-t", &self.name])
                 .status()?;
 
             if !status.success() {
-                let status = Command::new("tmux")
+                let status = tmux_command()
                     .args(["attach-session", "-t", &self.name])
                     .status()?;
 
@@ -164,7 +164,7 @@ impl PairedTerminal {
                 }
             }
         } else {
-            let status = Command::new("tmux")
+            let status = tmux_command()
                 .args(["attach-session", "-t", &self.name])
                 .status()?;
 
@@ -184,7 +184,7 @@ impl PairedTerminal {
         // Use `^.0` to target the first window's first pane regardless of
         // base-index or which pane is active.  See #435, #488.
         let target = format!("{}:^.0", self.name);
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "capture-pane",
                 "-t",
@@ -442,7 +442,7 @@ mod tests {
     }
 
     fn tmux_available() -> bool {
-        Command::new("tmux")
+        tmux_command()
             .arg("-V")
             .output()
             .map(|o| o.status.success())
@@ -465,7 +465,7 @@ mod tests {
             },
         };
 
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -495,7 +495,7 @@ mod tests {
             "Terminal session pane should be dead after command exits"
         );
 
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }
@@ -516,7 +516,7 @@ mod tests {
             },
         };
 
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -546,7 +546,7 @@ mod tests {
             "Terminal session pane should be alive while command running"
         );
 
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }

@@ -1082,10 +1082,12 @@ fn test_confirm_enter_no_cancels() {
 
 #[test]
 fn test_confirm_create_failure_shows_error() {
-    let mut dialog = NewSessionDialog::new_with_tools(
-        vec!["claude"],
-        "/proc/aoe_test_cannot_create".to_string(),
-    );
+    let uncreatable = if cfg!(windows) {
+        "Z:\\nonexistent\\aoe_test_cannot_create".to_string()
+    } else {
+        "/proc/aoe_test_cannot_create".to_string()
+    };
+    let mut dialog = NewSessionDialog::new_with_tools(vec!["claude"], uncreatable);
     dialog.confirm_create_dir = Some(true);
     let result = dialog.handle_key(key(KeyCode::Char('y')));
     assert!(matches!(result, DialogResult::Continue));

@@ -98,6 +98,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn test_read_dangling_symlink() {
         let id = "test_dangling_symlink";
         let dir = hook_status_dir(id);

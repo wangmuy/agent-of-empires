@@ -543,9 +543,9 @@ async fn signal_and_wait(
     record: &crate::cockpit::worker_registry::WorkerRecord,
     timeout_secs: u64,
 ) {
-    use crate::cockpit::worker_registry;
     #[cfg(unix)]
     {
+        use crate::cockpit::worker_registry;
         use nix::sys::signal::{kill, Signal};
         use nix::unistd::Pid;
         let pid = Pid::from_raw(record.pid as i32);

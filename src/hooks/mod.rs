@@ -216,7 +216,7 @@ const SETTL_HOOKS: &[(&str, &str)] = &[
 /// for the three status transitions: TurnStarted->running,
 /// WaitingForHuman->waiting, GameWon->idle.
 pub fn install_settl_hooks() -> Result<()> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("No home directory"))?;
+    let home = crate::session::home_dir().ok_or_else(|| anyhow::anyhow!("No home directory"))?;
     let config_path = home.join(".settl").join("config.toml");
 
     // Parse existing config or start fresh
@@ -271,7 +271,7 @@ pub fn install_settl_hooks() -> Result<()> {
 
 /// Remove AoE hooks from settl's `~/.settl/config.toml`.
 pub fn uninstall_settl_hooks() -> Result<bool> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("No home directory"))?;
+    let home = crate::session::home_dir().ok_or_else(|| anyhow::anyhow!("No home directory"))?;
     let config_path = home.join(".settl").join("config.toml");
 
     if !config_path.exists() {
@@ -693,7 +693,7 @@ pub fn uninstall_all_hooks() {
         Err(e) => tracing::warn!("Failed to remove settl hooks: {}", e),
     }
 
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::session::home_dir() {
         // Remove Hermes YAML hooks
         let hermes_config = home.join(".hermes").join("config.yaml");
         match uninstall_hermes_hooks(&hermes_config) {

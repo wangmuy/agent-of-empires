@@ -1429,6 +1429,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn test_compute_volume_paths_non_bare_worktree_nested_layout() {
         // Simulates a host layout where the worktree is nested deeper than the
         // main repo relative to their common ancestor (e.g., repo at
@@ -1702,6 +1703,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn test_rewrites_claude_plugin_paths_to_container_home() {
         let dir = TempDir::new().unwrap();
         let host_home = dir.path().join("home");
@@ -1978,6 +1980,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn test_rewrite_claude_plugin_paths() {
         let dir = TempDir::new().unwrap();
         let host_home = dir.path().join("home");
@@ -2868,6 +2871,7 @@ volume_ignores = ["target"]
 
     #[test]
     #[serial_test::serial]
+    #[cfg(unix)]
     fn test_vertex_mounts_default_adc_when_flag_set_and_tool_is_claude() {
         let temp_home = TempDir::new().unwrap();
         std::env::set_var("HOME", temp_home.path());

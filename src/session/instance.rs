@@ -2074,21 +2074,17 @@ mod tests {
     /// status/start_time mutations. Skipped if tmux isn't installed.
     #[test]
     fn test_ensure_pane_ready_alive_pane_is_noop() {
-        if std::process::Command::new("tmux")
-            .arg("-V")
-            .output()
-            .is_err()
-        {
+        if crate::tmux::tmux_command().arg("-V").output().is_err() {
             eprintln!("tmux not available; skipping");
             return;
         }
 
         let mut inst = Instance::new("ensure_alive_test", "/tmp/test");
         let tmux_name = crate::tmux::Session::generate_name(&inst.id, &inst.title);
-        let _ = std::process::Command::new("tmux")
+        let _ = crate::tmux::tmux_command()
             .args(["kill-session", "-t", &tmux_name])
             .output();
-        let created = std::process::Command::new("tmux")
+        let created = crate::tmux::tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -2117,7 +2113,7 @@ mod tests {
         assert_eq!(inst.last_start_time, prev_start);
         assert_eq!(inst.status, prev_status);
 
-        let _ = std::process::Command::new("tmux")
+        let _ = crate::tmux::tmux_command()
             .args(["kill-session", "-t", &tmux_name])
             .output();
     }
@@ -3052,22 +3048,17 @@ mod tests {
 
     mod kill_terminal_if_dead {
         use super::*;
-        use std::process::Command;
 
         fn tmux_available() -> bool {
-            Command::new("tmux")
+            crate::tmux::tmux_command()
                 .arg("-V")
                 .output()
                 .map(|o| o.status.success())
                 .unwrap_or(false)
         }
 
-        /// Manually create a tmux session under `name` with `remain-on-exit on`
-        /// so the session survives the inner command's exit. Used to simulate
-        /// the dead-pane state without going through `start_terminal`, which
-        /// would also apply unrelated tmux options.
         fn spawn_remain_on_exit(name: &str, cmd: &str) {
-            let output = Command::new("tmux")
+            let output = crate::tmux::tmux_command()
                 .args([
                     "new-session",
                     "-d",
@@ -3097,7 +3088,7 @@ mod tests {
         }
 
         fn cleanup(name: &str) {
-            let _ = Command::new("tmux")
+            let _ = crate::tmux::tmux_command()
                 .args(["kill-session", "-t", name])
                 .output();
             crate::tmux::refresh_session_cache();

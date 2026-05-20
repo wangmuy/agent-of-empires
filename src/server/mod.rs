@@ -1237,17 +1237,14 @@ pub fn classify_ip(ip: std::net::Ipv4Addr) -> IpKind {
 /// is first. Caller decides whether to include loopback.
 pub fn discover_tagged_ips() -> Vec<(IpKind, std::net::Ipv4Addr)> {
     let mut out: Vec<(IpKind, std::net::Ipv4Addr)> = Vec::new();
-    if let Ok(addrs) = nix::ifaddrs::getifaddrs() {
-        for ifaddr in addrs {
-            if let Some(addr) = ifaddr.address {
-                if let Some(sockaddr) = addr.as_sockaddr_in() {
-                    let ip = sockaddr.ip();
-                    if ip.is_loopback() {
-                        continue;
-                    }
-                    if !out.iter().any(|(_, existing)| *existing == ip) {
-                        out.push((classify_ip(ip), ip));
-                    }
+    if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
+        for (_name, ip) in ifaces {
+            if let std::net::IpAddr::V4(v4) = ip {
+                if v4.is_loopback() {
+                    continue;
+                }
+                if !out.iter().any(|(_, existing)| *existing == v4) {
+                    out.push((classify_ip(v4), v4));
                 }
             }
         }

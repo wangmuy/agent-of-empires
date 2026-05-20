@@ -752,9 +752,8 @@ fn file_inode(meta: &std::fs::Metadata) -> u64 {
     meta.ino()
 }
 #[cfg(windows)]
-fn file_inode(meta: &std::fs::Metadata) -> u64 {
-    use std::os::windows::fs::MetadataExt;
-    meta.file_index().unwrap_or(0)
+fn file_inode(_meta: &std::fs::Metadata) -> u64 {
+    0
 }
 #[cfg(not(any(unix, windows)))]
 fn file_inode(_meta: &std::fs::Metadata) -> u64 {

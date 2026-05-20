@@ -5,7 +5,12 @@ use super::discovery::find_sound_file;
 
 /// Get the platform-specific audio command for playing a sound file
 fn get_audio_command(path: &str, volume: f64) -> Result<(String, Vec<String>), std::io::Error> {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "windows") {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Sound playback is not supported on Windows",
+        ))
+    } else if cfg!(target_os = "macos") {
         Ok((
             "afplay".to_string(),
             vec!["-v".to_string(), format!("{:.4}", volume), path.to_string()],

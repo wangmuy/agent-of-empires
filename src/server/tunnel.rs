@@ -396,10 +396,18 @@ impl TunnelHandle {
         };
         let mut child = child_arc.lock().await;
         if let Some(id) = child.id() {
-            let _ = nix::sys::signal::kill(
-                nix::unistd::Pid::from_raw(id as i32),
-                nix::sys::signal::Signal::SIGTERM,
-            );
+            #[cfg(unix)]
+            {
+                let _ = nix::sys::signal::kill(
+                    nix::unistd::Pid::from_raw(id as i32),
+                    nix::sys::signal::Signal::SIGTERM,
+                );
+            }
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_C_EVENT};
+                unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, id) };
+            }
         }
         match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
             Ok(_) => info!("Cloudflare tunnel stopped cleanly"),

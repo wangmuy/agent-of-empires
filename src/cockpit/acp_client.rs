@@ -939,6 +939,13 @@ fn spawn_runner_detached(
             });
         }
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+        const DETACHED_PROCESS: u32 = 0x00000008;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS);
+    }
 
     // Redirect stdio: the runner writes its own log file. Inheriting our
     // stdio would (a) pollute the shared debug.log with the per-session
@@ -1127,24 +1134,21 @@ fn apply_env_filter(cmd: &mut std::process::Command, config: &SpawnConfig) {
     }
 }
 
-/// Poll the socket file's existence with `connect()` until a deadline.
+/// Poll the socket/pipe's existence with `connect()` until a deadline.
 /// Used by `connect_via_socket` to wait for the runner to finish binding
 /// before the daemon dials in.
 async fn wait_for_socket(
     path: &std::path::Path,
     deadline: std::time::Duration,
-) -> Result<tokio::net::UnixStream, AcpError> {
+) -> Result<super::transport::IpcStream, AcpError> {
     let started = std::time::Instant::now();
     let mut delay_ms = 20_u64;
     loop {
-        if path.exists() {
-            match tokio::net::UnixStream::connect(path).await {
-                Ok(s) => return Ok(s),
-                Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused) => {
-                    // Listener not yet ready; back off and retry.
-                }
-                Err(e) => return Err(AcpError::Spawn(format!("connect {}: {e}", path.display()))),
-            }
+        match super::transport::IpcStream::connect(path).await {
+            Ok(s) => return Ok(s),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::ConnectionRefused) => {}
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound) => {}
+            Err(e) => return Err(AcpError::Spawn(format!("connect {}: {e}", path.display()))),
         }
         if started.elapsed() >= deadline {
             return Err(AcpError::Spawn(format!(

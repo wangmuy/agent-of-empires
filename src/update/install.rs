@@ -890,6 +890,7 @@ mod tests {
     /// Tests for `sudo_replace` using a PATH-shimmed `sudo` that just
     /// `exec`s its arguments. Avoids needing real root or a real sudo
     /// password prompt while still exercising the actual code path.
+    #[cfg(unix)]
     mod sudo_replace_tests {
         use super::*;
         use serial_test::serial;
@@ -1009,6 +1010,7 @@ mod tests {
     /// Hermetic tests for `update_via_brew`: PATH-shim a brew script that
     /// records its argv so we can assert the right commands ran in the
     /// right order, and that failures are surfaced.
+    #[cfg(unix)]
     mod brew_upgrade_tests {
         use super::*;
         use serial_test::serial;

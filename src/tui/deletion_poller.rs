@@ -82,12 +82,12 @@ mod tests {
         });
 
         let mut result = None;
-        for _ in 0..50 {
+        for _ in 0..200 {
             result = poller.try_recv_result();
             if result.is_some() {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(50));
         }
         assert!(result.is_some(), "Timed out waiting for deletion result");
 

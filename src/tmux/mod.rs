@@ -46,6 +46,16 @@ pub const CONTAINER_TERMINAL_PREFIX: &str = if cfg!(debug_assertions) {
     "aoe_cterm_"
 };
 
+/// Create a `Command` for tmux with platform-appropriate environment.
+/// On Windows (MSYS2), sets `MSYS=noglob` to prevent the MSYS2 runtime from
+/// stripping curly braces in tmux format strings like `#{pane_current_command}`.
+pub fn tmux_command() -> Command {
+    let mut cmd = Command::new("tmux");
+    #[cfg(windows)]
+    cmd.env("MSYS", "noglob");
+    cmd
+}
+
 /// Pre-fetched pane metadata from a single `tmux list-panes -a` call.
 #[derive(Debug, Clone)]
 pub struct PaneMetadata {
@@ -72,7 +82,7 @@ struct SessionCache {
 const FIELD_SEP: char = '|';
 
 pub fn refresh_session_cache() {
-    let output = Command::new("tmux")
+    let output = tmux_command()
         .args(["list-sessions", "-F", "#{session_name}|#{session_activity}"])
         .output();
 
@@ -100,7 +110,7 @@ pub fn refresh_session_cache() {
 /// Batch-fetch pane metadata for all aoe sessions in a single tmux subprocess call.
 /// Returns a map from session name to metadata for the first window's first pane.
 pub fn batch_pane_metadata() -> HashMap<String, PaneMetadata> {
-    let output = Command::new("tmux")
+    let output = tmux_command()
         .args([
             "list-panes",
             "-a",
@@ -177,7 +187,7 @@ pub fn session_exists_from_cache(name: &str) -> Option<bool> {
 }
 
 pub fn get_current_session_name() -> Option<String> {
-    let output = Command::new("tmux")
+    let output = tmux_command()
         .args(["display-message", "-p", "#{session_name}"])
         .output()
         .ok()?;
@@ -192,7 +202,7 @@ pub fn get_current_session_name() -> Option<String> {
 }
 
 pub fn is_tmux_available() -> bool {
-    Command::new("tmux").arg("-V").output().is_ok()
+    tmux_command().arg("-V").output().is_ok()
 }
 
 pub(crate) fn is_agent_available(agent: &crate::agents::AgentDef) -> bool {
@@ -383,7 +393,7 @@ mod tests {
     }
 
     fn tmux_available() -> bool {
-        Command::new("tmux")
+        tmux_command()
             .arg("-V")
             .output()
             .map(|o| o.status.success())
@@ -408,7 +418,7 @@ mod tests {
         // Ensure the tmux server is already running so the test session's
         // command string doesn't end up in the server process's argv.
         let dummy = format!("aoe_test_compound_dummy_{}", std::process::id());
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -435,7 +445,7 @@ mod tests {
             marker
         );
 
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -474,7 +484,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(1000));
 
         // Capture pane output: should contain the secret value
-        let capture = Command::new("tmux")
+        let capture = tmux_command()
             .args([
                 "capture-pane",
                 "-t",
@@ -493,7 +503,7 @@ mod tests {
         );
 
         // Pane should be dead (exec replaced the shell, printenv exited)
-        let dead_check = Command::new("tmux")
+        let dead_check = tmux_command()
             .args(["display-message", "-t", &session_name, "-p", "#{pane_dead}"])
             .output()
             .expect("pane dead check");
@@ -504,12 +514,10 @@ mod tests {
         );
 
         // Clean up
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
-        let _ = Command::new("tmux")
-            .args(["kill-session", "-t", &dummy])
-            .output();
+        let _ = tmux_command().args(["kill-session", "-t", &dummy]).output();
     }
 
     /// Verify that after `exec` replaces the outer shell, the secret
@@ -531,7 +539,7 @@ mod tests {
         // Ensure the tmux server is already running so our test session's
         // command string doesn't end up in the server process's argv.
         let dummy = format!("aoe_test_ps_dummy_{}", std::process::id());
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -554,7 +562,7 @@ mod tests {
         // replaced by sleep, whose argv is just "sleep 30" (no secret).
         let compound_cmd = format!("export AOE_PS_TEST='{}'; exec sleep 30", secret_value);
 
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -592,11 +600,9 @@ mod tests {
         );
 
         // Clean up
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
-        let _ = Command::new("tmux")
-            .args(["kill-session", "-t", &dummy])
-            .output();
+        let _ = tmux_command().args(["kill-session", "-t", &dummy]).output();
     }
 }

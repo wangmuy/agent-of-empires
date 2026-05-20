@@ -19,6 +19,8 @@ fn setup_test_home(temp: &TempDir) {
     std::env::set_var("HOME", temp.path());
     #[cfg(target_os = "linux")]
     std::env::set_var("XDG_CONFIG_HOME", temp.path().join(".config"));
+    #[cfg(windows)]
+    std::env::set_var("USERPROFILE", temp.path());
 }
 
 struct TestEnv {

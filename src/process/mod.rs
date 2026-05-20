@@ -1,6 +1,8 @@
 //! Process utilities for tmux session management
 
-use std::process::Command;
+use crate::tmux::tmux_command;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::time::Duration;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -16,6 +18,9 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 
+#[cfg(target_os = "windows")]
+mod windows;
+
 /// Get the PID of the shell process running in a tmux pane
 pub fn get_pane_pid(session_name: &str) -> Option<u32> {
     // Use `^.0` to target the first window's first pane regardless of
@@ -23,7 +28,7 @@ pub fn get_pane_pid(session_name: &str) -> Option<u32> {
     // pane even when the user has created additional tmux windows or split
     // panes.  See #435, #488.
     let target = format!("{session_name}:^.0");
-    let output = Command::new("tmux")
+    let output = tmux_command()
         .args(["display-message", "-t", &target, "-p", "#{pane_pid}"])
         .output()
         .ok()?;
@@ -48,7 +53,12 @@ pub fn get_foreground_pid(shell_pid: u32) -> Option<u32> {
         macos::get_foreground_pid(shell_pid)
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows::get_foreground_pid(shell_pid)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = shell_pid;
         None
@@ -67,10 +77,12 @@ pub fn kill_process_tree(pid: u32) {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     kill_with_fallback(&pids);
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    windows::kill_process_tree(pid);
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = pid;
-        // No-op on unsupported platforms, fall back to tmux kill-session only
     }
 }
 
@@ -127,7 +139,10 @@ pub fn stop_process_tree(pid: u32) {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     signal_process_tree(pid, Signal::SIGSTOP);
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    windows::stop_process_tree(pid);
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = pid;
     }
@@ -140,7 +155,10 @@ pub fn continue_process_tree(pid: u32) {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     signal_process_tree(pid, Signal::SIGCONT);
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    windows::continue_process_tree(pid);
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = pid;
     }

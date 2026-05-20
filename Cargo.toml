@@ -72,8 +72,8 @@ tokio-util = { version = "0.7", features = ["codec", "compat"] }
 # Platform detection
 cfg-if = "1.0"
 
-# Process handling
-nix = { version = "0.31", features = ["signal", "process", "net", "fs", "resource"] }
+# Process handling (Unix only)
+# nix moved to [target.'cfg(unix)'.dependencies] below
 
 # Unicode width + normalization (NFKD used to fold accents in title-derived branch names)
 unicode-normalization = "0.1"
@@ -81,6 +81,9 @@ unicode-width = "0.2"
 
 # Terminal spinners
 rattles = "0.3"
+
+# Cross-platform network interface discovery
+local-ip-address = "0.6"
 
 # Regex
 regex = "1.10"
@@ -194,6 +197,12 @@ axum = { version = "0.8", features = ["ws"] }
 # the standard Cargo pattern for opt-in test-only re-exports; the lib build
 # (and release binaries) never see the feature.
 agent-of-empires = { path = ".", features = ["test-support"] }
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["signal", "process", "net", "fs", "resource"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Console", "Win32_System_ProcessStatus"] }
 
 [profile.release]
 lto = true

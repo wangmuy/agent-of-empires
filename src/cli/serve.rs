@@ -349,8 +349,8 @@ fn read_serve_mode_label() -> Option<&'static str> {
 /// missing), we return `true` so behavior matches the legacy Linux path
 /// of trusting the PID file rather than falsely flagging a real daemon
 /// as foreign.
+#[cfg(unix)]
 fn verify_pid_is_aoe(pid: i32) -> bool {
-    // Linux fast path: read /proc directly, no subprocess.
     let proc_path = format!("/proc/{}/cmdline", pid);
     if std::path::Path::new(&proc_path).exists() {
         if let Ok(cmdline) = std::fs::read_to_string(&proc_path) {
@@ -358,8 +358,6 @@ fn verify_pid_is_aoe(pid: i32) -> bool {
         }
     }
 
-    // macOS / other: shell out to `ps`. `-o command=` prints the full
-    // command (path + args) with no header.
     match std::process::Command::new("ps")
         .args(["-o", "command=", "-p", &pid.to_string()])
         .output()
@@ -368,9 +366,33 @@ fn verify_pid_is_aoe(pid: i32) -> bool {
             let s = String::from_utf8_lossy(&out.stdout);
             s.contains("aoe") || s.contains("agent-of-empires")
         }
-        // ps failed or unavailable — we can't verify, so trust the PID
-        // file rather than ghosting a real daemon.
         _ => true,
+    }
+}
+
+#[cfg(windows)]
+fn verify_pid_is_aoe(pid: i32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::ProcessStatus::GetModuleFileNameExW;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32);
+        if handle.is_null() {
+            return false;
+        }
+        let mut buf = [0u16; 512];
+        let len = GetModuleFileNameExW(
+            handle,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+        );
+        CloseHandle(handle);
+        if len == 0 {
+            return true;
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        path.contains("aoe") || path.contains("agent-of-empires")
     }
 }
 
@@ -384,28 +406,80 @@ pub fn daemon_pid() -> Option<u32> {
     let pid_str = std::fs::read_to_string(&path).ok()?;
     let pid: i32 = pid_str.trim().parse().ok()?;
 
-    match nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None) {
-        Ok(()) => {
-            if verify_pid_is_aoe(pid) {
-                Some(pid as u32)
-            } else {
-                // PID was recycled by an unrelated process — our daemon
-                // is dead. Clean up the stale file so subsequent callers
-                // don't keep false-positive-ing.
-                let _ = std::fs::remove_file(&path);
-                if let Ok(dir) = crate::session::get_app_dir() {
-                    let _ = std::fs::remove_file(dir.join("serve.url"));
-                    let _ = std::fs::remove_file(dir.join("serve.mode"));
-                    let _ = std::fs::remove_file(dir.join("serve.passphrase"));
-                }
-                None
-            }
+    if !is_pid_alive(pid as u32) {
+        let _ = std::fs::remove_file(&path);
+        return None;
+    }
+
+    if verify_pid_is_aoe(pid) {
+        Some(pid as u32)
+    } else {
+        let _ = std::fs::remove_file(&path);
+        if let Ok(dir) = crate::session::get_app_dir() {
+            let _ = std::fs::remove_file(dir.join("serve.url"));
+            let _ = std::fs::remove_file(dir.join("serve.mode"));
+            let _ = std::fs::remove_file(dir.join("serve.passphrase"));
         }
-        Err(_) => {
-            // Stale PID file; the ESRCH case is handled the same as any
-            // other error — the process is not reachable.
-            let _ = std::fs::remove_file(&path);
-            None
+        None
+    }
+}
+
+#[cfg(unix)]
+fn is_pid_alive(pid: u32) -> bool {
+    match nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), None) {
+        Ok(()) => true,
+        Err(nix::errno::Errno::EPERM) => true,
+        Err(_) => false,
+    }
+}
+
+#[cfg(windows)]
+fn is_pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        CloseHandle(handle);
+        true
+    }
+}
+
+#[cfg(unix)]
+async fn terminate_daemon_pid(pid: u32) {
+    let _ = nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(pid as i32),
+        nix::sys::signal::Signal::SIGTERM,
+    );
+}
+
+#[cfg(windows)]
+async fn terminate_daemon_pid(pid: u32) {
+    use windows_sys::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_C_EVENT};
+    unsafe {
+        GenerateConsoleCtrlEvent(CTRL_C_EVENT, pid);
+    }
+}
+
+#[cfg(unix)]
+fn force_kill_pid(pid: u32) {
+    let _ = nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(pid as i32),
+        nix::sys::signal::Signal::SIGKILL,
+    );
+}
+
+#[cfg(windows)]
+fn force_kill_pid(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if !handle.is_null() {
+            TerminateProcess(handle, 1);
+            CloseHandle(handle);
         }
     }
 }
@@ -670,6 +744,13 @@ fn start_daemon(profile: &str, args: &ServeArgs) -> Result<()> {
             });
         }
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+        const DETACHED_PROCESS: u32 = 0x00000008;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS);
+    }
 
     // Route the child's stdout/stderr into the configured log file so panic
     // backtraces and stray prints land alongside structured tracing rather
@@ -734,54 +815,35 @@ async fn stop_daemon() -> Result<()> {
         );
     }
 
-    // Send SIGTERM
-    match nix::sys::signal::kill(
-        nix::unistd::Pid::from_raw(pid),
-        nix::sys::signal::Signal::SIGTERM,
-    ) {
-        Ok(()) => {
-            // Wait for the process to actually exit so the port is
-            // released before a new daemon can be spawned. Without
-            // this, closing the dialog and immediately reopening
-            // races with the dying daemon and can orphan it.
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-            loop {
+    if !is_pid_alive(pid as u32) {
+        tokio::fs::remove_file(&path).await?;
+        if let Ok(dir) = crate::session::get_app_dir() {
+            let _ = tokio::fs::remove_file(dir.join("serve.url")).await;
+            let _ = tokio::fs::remove_file(dir.join("serve.mode")).await;
+            let _ = tokio::fs::remove_file(dir.join("serve.passphrase")).await;
+        }
+        println!("Daemon was not running (stale PID file cleaned up)");
+    } else {
+        terminate_daemon_pid(pid as u32).await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if !is_pid_alive(pid as u32) {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                force_kill_pid(pid as u32);
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                match nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None) {
-                    Err(nix::errno::Errno::ESRCH) => break,
-                    _ if std::time::Instant::now() >= deadline => {
-                        // Still alive after timeout; escalate.
-                        let _ = nix::sys::signal::kill(
-                            nix::unistd::Pid::from_raw(pid),
-                            nix::sys::signal::Signal::SIGKILL,
-                        );
-                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                        break;
-                    }
-                    _ => {}
-                }
+                break;
             }
-            // The daemon's own cleanup may have already removed some
-            // of these; that's fine.
-            let _ = tokio::fs::remove_file(&path).await;
-            if let Ok(dir) = crate::session::get_app_dir() {
-                let _ = tokio::fs::remove_file(dir.join("serve.url")).await;
-                let _ = tokio::fs::remove_file(dir.join("serve.mode")).await;
-                let _ = tokio::fs::remove_file(dir.join("serve.passphrase")).await;
-            }
-            println!("Stopped aoe serve daemon (PID {})", pid);
         }
-        Err(nix::errno::Errno::ESRCH) => {
-            // Process doesn't exist; clean up stale PID file
-            tokio::fs::remove_file(&path).await?;
-            if let Ok(dir) = crate::session::get_app_dir() {
-                let _ = tokio::fs::remove_file(dir.join("serve.url")).await;
-                let _ = tokio::fs::remove_file(dir.join("serve.mode")).await;
-                let _ = tokio::fs::remove_file(dir.join("serve.passphrase")).await;
-            }
-            println!("Daemon was not running (stale PID file cleaned up)");
+        let _ = tokio::fs::remove_file(&path).await;
+        if let Ok(dir) = crate::session::get_app_dir() {
+            let _ = tokio::fs::remove_file(dir.join("serve.url")).await;
+            let _ = tokio::fs::remove_file(dir.join("serve.mode")).await;
+            let _ = tokio::fs::remove_file(dir.join("serve.passphrase")).await;
         }
-        Err(e) => bail!("Failed to stop daemon (PID {}): {}", pid, e),
+        println!("Stopped aoe serve daemon (PID {})", pid);
     }
 
     Ok(())

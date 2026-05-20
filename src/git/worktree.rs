@@ -1019,6 +1019,16 @@ mod tests {
     use std::time::{Duration, Instant};
     use tempfile::TempDir;
 
+    fn normalize_test_path(p: PathBuf) -> PathBuf {
+        let mut s = p.to_string_lossy().into_owned();
+        #[cfg(windows)]
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            s = stripped.to_string();
+        }
+        let s = s.trim_end_matches('/').trim_end_matches('\\');
+        PathBuf::from(s)
+    }
+
     fn run_git(path: &Path, args: &[&str]) {
         let output = std::process::Command::new("git")
             .args(args)
@@ -1378,9 +1388,9 @@ mod tests {
             return;
         };
 
-        let expected = dir.path().canonicalize().unwrap();
+        let expected = normalize_test_path(dir.path().canonicalize().unwrap());
         assert_eq!(
-            GitWorktree::find_main_repo(&worktree_path).unwrap(),
+            normalize_test_path(GitWorktree::find_main_repo(&worktree_path).unwrap()),
             expected,
             "find_main_repo should resolve linked worktree path back to bare repo root"
         );
@@ -1400,9 +1410,9 @@ mod tests {
             return;
         };
 
-        let expected = bare_repo_path.canonicalize().unwrap();
+        let expected = normalize_test_path(bare_repo_path.canonicalize().unwrap());
         assert_eq!(
-            GitWorktree::find_main_repo(&worktree_path).unwrap(),
+            normalize_test_path(GitWorktree::find_main_repo(&worktree_path).unwrap()),
             expected,
             "find_main_repo should resolve sibling bare-repo worktree to bare repo path"
         );
@@ -1427,9 +1437,9 @@ mod tests {
             return;
         };
 
-        let expected = bare_repo_path.canonicalize().unwrap();
+        let expected = normalize_test_path(bare_repo_path.canonicalize().unwrap());
         assert_eq!(
-            GitWorktree::find_main_repo(&bare_repo_path).unwrap(),
+            normalize_test_path(GitWorktree::find_main_repo(&bare_repo_path).unwrap()),
             expected,
             "find_main_repo should keep direct bare repo paths instead of returning their parent"
         );

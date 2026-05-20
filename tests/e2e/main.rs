@@ -28,4 +28,5 @@ mod sandbox;
 mod serve;
 mod tui_launch;
 mod unified_view;
+#[cfg(unix)]
 mod update_command;

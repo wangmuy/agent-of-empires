@@ -103,6 +103,8 @@ mod tests {
         std::env::set_var("HOME", temp);
         #[cfg(target_os = "linux")]
         std::env::set_var("XDG_CONFIG_HOME", temp.join(".config"));
+        #[cfg(windows)]
+        std::env::set_var("USERPROFILE", temp);
     }
 
     #[test]

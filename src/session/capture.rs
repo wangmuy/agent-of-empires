@@ -8,6 +8,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use uuid::Uuid;
 
+use crate::tmux::tmux_command;
+
 /// Iterate directory entries, silently skipping unreadable ones.
 ///
 /// Wraps `std::fs::read_dir` and filters out individual entry errors (e.g.
@@ -577,7 +579,7 @@ pub(crate) fn is_valid_session_id(id: &str) -> bool {
 /// to find its instance ID and captured session ID, and collects all captured IDs
 /// from instances other than `current_instance_id`.
 pub(crate) fn build_exclusion_set(current_instance_id: &str) -> HashSet<String> {
-    let output = match std::process::Command::new("tmux")
+    let output = match tmux_command()
         .args(["list-sessions", "-F", "#{session_name}"])
         .output()
     {
@@ -2970,6 +2972,7 @@ mod tests {
 
     #[test]
     #[serial]
+    #[cfg(unix)]
     fn test_codex_respects_codex_home_env() {
         let tmp = tempfile::tempdir().unwrap();
         let sessions_dir = tmp.path().join("sessions");

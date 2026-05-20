@@ -1,7 +1,8 @@
 //! tmux utility functions
 
-use std::process::Command;
 use std::sync::OnceLock;
+
+use super::tmux_command;
 
 pub fn strip_ansi(content: &str) -> String {
     let mut result = content.to_string();
@@ -153,7 +154,7 @@ pub fn is_pane_dead(session_name: &str) -> bool {
     // agent's pane even when the user has created additional tmux windows
     // or split panes.  See #435, #488.
     let target = format!("{session_name}:^.0");
-    Command::new("tmux")
+    tmux_command()
         .args(["display-message", "-t", &target, "-p", "#{pane_dead}"])
         .output()
         .ok()
@@ -166,7 +167,7 @@ pub(crate) fn pane_current_command(session_name: &str) -> Option<String> {
     // Use `^.0` to target the first window's first pane regardless of
     // base-index or which pane is active.  See #435, #488.
     let target = format!("{session_name}:^.0");
-    Command::new("tmux")
+    tmux_command()
         .args([
             "display-message",
             "-t",
@@ -206,7 +207,7 @@ pub fn is_pane_running_shell(session_name: &str) -> bool {
 pub fn tmux_prefix_display() -> &'static str {
     static CACHE: OnceLock<String> = OnceLock::new();
     CACHE.get_or_init(|| {
-        let raw = Command::new("tmux")
+        let raw = tmux_command()
             .args(["show-option", "-gv", "prefix"])
             .output()
             .ok()

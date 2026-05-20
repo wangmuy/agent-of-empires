@@ -2,8 +2,10 @@
 
 use anyhow::{bail, Result};
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::tmux_command;
 
 use super::{
     refresh_session_cache, session_exists_from_cache,
@@ -50,7 +52,7 @@ impl Session {
             return exists;
         }
 
-        Command::new("tmux")
+        tmux_command()
             .args(["has-session", "-t", &self.name])
             .output()
             .map(|o| o.status.success())
@@ -80,7 +82,7 @@ impl Session {
             append_clipboard_passthrough_args(&mut args, &self.name);
         }
 
-        let output = Command::new("tmux").args(&args).output()?;
+        let output = tmux_command().args(&args).output()?;
 
         // Note: With -d flag, tmux new-session returns 0 even if the shell command fails.
         // Log args at debug level for troubleshooting.
@@ -150,7 +152,7 @@ impl Session {
             args.push(cmd.to_string());
         }
 
-        let output = Command::new("tmux").args(&args).output()?;
+        let output = tmux_command().args(&args).output()?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -173,7 +175,7 @@ impl Session {
             process::kill_process_tree(pane_pid);
         }
 
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["kill-session", "-t", &self.name])
             .output()?;
 
@@ -197,7 +199,7 @@ impl Session {
             return Ok(());
         }
 
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["rename-session", "-t", &self.name, new_name])
             .output()?;
 
@@ -215,7 +217,7 @@ impl Session {
         }
 
         if std::env::var("TMUX").is_ok() {
-            let status = Command::new("tmux")
+            let status = tmux_command()
                 .args(["switch-client", "-t", &self.name])
                 .status()?;
 
@@ -224,7 +226,7 @@ impl Session {
                 // This handles cases where TMUX env var is inherited but we're
                 // not actually inside a tmux client (e.g., terminal spawned
                 // from within tmux via `open -a Terminal`).
-                let status = Command::new("tmux")
+                let status = tmux_command()
                     .args(["attach-session", "-t", &self.name])
                     .status()?;
 
@@ -239,7 +241,7 @@ impl Session {
                 }
             }
         } else {
-            let status = Command::new("tmux")
+            let status = tmux_command()
                 .args(["attach-session", "-t", &self.name])
                 .status()?;
 
@@ -263,7 +265,7 @@ impl Session {
         info.push(format!("exists={}", self.exists()));
         info.push(format!("pane_dead={}", self.is_pane_dead()));
 
-        if let Ok(output) = Command::new("tmux")
+        if let Ok(output) = tmux_command()
             .args([
                 "display-message",
                 "-t",
@@ -304,7 +306,7 @@ impl Session {
         // Use `^.0` to target the first window's first pane regardless of
         // base-index or which pane is active.  See #435, #488.
         let target = format!("{}:^.0", self.name);
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "capture-pane",
                 "-t",
@@ -424,7 +426,7 @@ impl Session {
         let seq = SEND_COUNTER.fetch_add(1, Ordering::Relaxed);
         let buf_name = format!("aoe-send-{}-{}", std::process::id(), seq);
 
-        let mut child = Command::new("tmux")
+        let mut child = tmux_command()
             .args(["load-buffer", "-b", &buf_name, "-"])
             .stdin(Stdio::piped())
             .stderr(Stdio::piped())
@@ -437,7 +439,7 @@ impl Session {
             bail!("tmux load-buffer failed (status={:?})", status.code());
         }
 
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["paste-buffer", "-d", "-p", "-b", &buf_name, "-t", target])
             .output()?;
         if !output.status.success() {
@@ -445,7 +447,7 @@ impl Session {
             // paste-buffer's `-d` only deletes on success; on failure the
             // buffer survives, so clean it up explicitly. Ignore errors
             // from the cleanup so the original failure isn't masked.
-            let _ = Command::new("tmux")
+            let _ = tmux_command()
                 .args(["delete-buffer", "-b", &buf_name])
                 .output();
             bail!("tmux paste-buffer failed: {}", stderr);
@@ -455,7 +457,7 @@ impl Session {
     }
 
     fn tmux_send(target: &str, args: &[&str]) -> Result<()> {
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .arg("send-keys")
             .args(["-t", target])
             .args(args)
@@ -520,7 +522,7 @@ mod tests {
 
     /// Helper: check if tmux is available for tests that need it
     fn tmux_available() -> bool {
-        Command::new("tmux")
+        tmux_command()
             .arg("-V")
             .output()
             .map(|o| o.status.success())
@@ -537,7 +539,7 @@ mod tests {
 
         let session_name = format!("aoe_test_remain_{}", std::process::id());
         // Chain set-option -p with new-session to avoid race condition
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -564,7 +566,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(1500));
 
         // Session should still exist (remain-on-exit keeps it)
-        let exists = Command::new("tmux")
+        let exists = tmux_command()
             .args(["has-session", "-t", &session_name])
             .output()
             .map(|o| o.status.success())
@@ -572,7 +574,7 @@ mod tests {
         assert!(exists, "Session should still exist due to remain-on-exit");
 
         // Pane should be dead (process exited)
-        let pane_dead = Command::new("tmux")
+        let pane_dead = tmux_command()
             .args(["display-message", "-t", &session_name, "-p", "#{pane_dead}"])
             .output()
             .ok()
@@ -582,7 +584,7 @@ mod tests {
         assert!(pane_dead, "Pane should be dead after command exits");
 
         // Clean up
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }
@@ -598,7 +600,7 @@ mod tests {
         let session_name = format!("aoe_test_alive_{}", std::process::id());
 
         // Create a session with a long-running command
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -624,7 +626,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(200));
 
         // Pane should NOT be dead (sleep is still running)
-        let pane_dead = Command::new("tmux")
+        let pane_dead = tmux_command()
             .args(["display-message", "-t", &session_name, "-p", "#{pane_dead}"])
             .output()
             .ok()
@@ -634,7 +636,7 @@ mod tests {
         assert!(!pane_dead, "Pane should be alive while command is running");
 
         // Clean up
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }
@@ -653,7 +655,7 @@ mod tests {
         let session_name = format!("aoe_test_multiwin_{}", std::process::id());
 
         // Create session with a long-running command in window 0
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -678,19 +680,19 @@ mod tests {
 
         // Force base-index 1 and pane-base-index 1 to simulate users who
         // have both set in their tmux.conf.
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["set-option", "-t", &session_name, "base-index", "1"])
             .output()
             .expect("tmux set-option base-index");
         assert!(output.status.success());
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["set-option", "-t", &session_name, "pane-base-index", "1"])
             .output()
             .expect("tmux set-option pane-base-index");
         assert!(output.status.success());
 
         // Create a second window with a command that exits immediately
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-window",
                 "-t",
@@ -711,7 +713,7 @@ mod tests {
         );
 
         // Clean up
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }
@@ -730,7 +732,7 @@ mod tests {
         let session_name = format!("aoe_test_capture_multiwin_{}", std::process::id());
 
         // Create session running sleep in the first window
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -749,14 +751,14 @@ mod tests {
         // Force base-index 1 to simulate users who have set base-index 1 in
         // their tmux.conf. With base-index 1, window 0 does not exist, so any
         // target using :0.0 silently fails.
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["set-option", "-t", &session_name, "base-index", "1"])
             .output()
             .expect("tmux set-option base-index");
         assert!(output.status.success());
 
         // Open a second window running a shell, and make it the active window
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["new-window", "-t", &session_name, "sh"])
             .output()
             .expect("tmux new-window");
@@ -785,7 +787,7 @@ mod tests {
         );
 
         // Clean up
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }
@@ -803,7 +805,7 @@ mod tests {
         let session_name = format!("aoe_test_shell_multiwin_{}", std::process::id());
 
         // Create session running sleep (not a shell) in the first window
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -822,14 +824,14 @@ mod tests {
         // Force base-index 1 to simulate users who have set base-index 1 in
         // their tmux.conf. With base-index 1, window 0 does not exist, so any
         // target using :0.0 silently fails.
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["set-option", "-t", &session_name, "base-index", "1"])
             .output()
             .expect("tmux set-option base-index");
         assert!(output.status.success());
 
         // Open a second window running a shell and make it active
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["new-window", "-t", &session_name, "sh"])
             .output()
             .expect("tmux new-window");
@@ -847,7 +849,7 @@ mod tests {
         );
 
         // Clean up
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }
@@ -866,7 +868,7 @@ mod tests {
         let session_name = format!("aoe_test_splitpane_{}", std::process::id());
 
         // Create session with a long-running command (the "agent")
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -890,14 +892,14 @@ mod tests {
         assert!(output.status.success());
 
         // Split the window -- this creates a new pane running a shell
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["split-window", "-t", &session_name])
             .output()
             .expect("tmux split-window");
         assert!(output.status.success());
 
         // The split pane is now active. Select it explicitly to be sure.
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["select-pane", "-t", &format!("{session_name}:.1")])
             .output()
             .expect("tmux select-pane");
@@ -918,7 +920,7 @@ mod tests {
         );
 
         // Clean up
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }
@@ -936,7 +938,7 @@ mod tests {
         let session_name = format!("aoe_test_splitpbi_{}", std::process::id());
 
         // Create session with pane-base-index 0 pinned (as aoe does)
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -973,7 +975,7 @@ mod tests {
         // verify our session-level override keeps pane 0 valid.
 
         // Split the window and make the new pane active
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args(["split-window", "-t", &session_name])
             .output()
             .expect("tmux split-window");
@@ -992,7 +994,7 @@ mod tests {
         );
 
         // Clean up
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }
@@ -1068,7 +1070,7 @@ mod tests {
 
         let session_name = format!("aoe_test_shell_{}", std::process::id());
 
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -1091,7 +1093,7 @@ mod tests {
             "Session running sh should be detected as a shell"
         );
 
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }
@@ -1106,7 +1108,7 @@ mod tests {
 
         let session_name = format!("aoe_test_noshell_{}", std::process::id());
 
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -1130,7 +1132,7 @@ mod tests {
             "Session running 'sleep' should not be detected as a shell"
         );
 
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }
@@ -1153,7 +1155,7 @@ mod tests {
         // pane-base-index 0 to match what aoe does in production;
         // without this, users with `pane-base-index 1` in their
         // tmux.conf cause the `^.0` target to miss.
-        let output = Command::new("tmux")
+        let output = tmux_command()
             .args([
                 "new-session",
                 "-d",
@@ -1210,7 +1212,7 @@ mod tests {
             "respawn_dead_pane should report no-op on live pane"
         );
 
-        let _ = Command::new("tmux")
+        let _ = tmux_command()
             .args(["kill-session", "-t", &session_name])
             .output();
     }

@@ -378,10 +378,18 @@ pub fn is_record_live(rec: &WorkerRecord) -> bool {
 }
 
 fn socket_exists(path: &Path) -> bool {
-    match std::fs::metadata(path) {
-        Ok(_) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => true,
+    #[cfg(unix)]
+    {
+        match std::fs::metadata(path) {
+            Ok(_) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => true,
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = path;
+        true
     }
 }
 

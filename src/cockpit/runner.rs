@@ -52,11 +52,11 @@ use anyhow::{anyhow, Context, Result};
 use clap::Args;
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
 
+use super::transport::{IpcListener, IpcStream, IpcWriteHalf};
 use super::worker_registry::{self, WorkerRecord};
 
 /// Cap on agent → daemon notification lines stored while detached.
@@ -133,7 +133,7 @@ pub async fn run(args: CockpitRunnerArgs) -> Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating socket dir {}", parent.display()))?;
     }
-    let listener = UnixListener::bind(&args.socket)
+    let mut listener = IpcListener::bind(&args.socket)
         .with_context(|| format!("bind {}", args.socket.display()))?;
     #[cfg(unix)]
     {
@@ -197,7 +197,7 @@ pub async fn run(args: CockpitRunnerArgs) -> Result<()> {
     let accept_loop = async move {
         loop {
             match listener.accept().await {
-                Ok((stream, _addr)) => {
+                Ok(stream) => {
                     info!(
                         target: "cockpit.runner",
                         session = %accept_session_id,
@@ -269,7 +269,7 @@ pub async fn run(args: CockpitRunnerArgs) -> Result<()> {
 struct RunnerShared {
     /// The currently-attached daemon's send-side of the unix socket. The
     /// fanout task writes agent → daemon notifications here when set.
-    active_outbound: Mutex<Option<tokio::net::unix::OwnedWriteHalf>>,
+    active_outbound: Mutex<Option<IpcWriteHalf>>,
     /// Ring of agent → daemon ndjson lines that arrived while no daemon
     /// was attached. Drained into the next attached daemon's outbound.
     pending: Mutex<VecDeque<Vec<u8>>>,
@@ -449,10 +449,7 @@ impl RunnerShared {
     /// Install the daemon's outbound write half. First drains the
     /// pending ring into it so the reattaching daemon sees the gap's
     /// notifications.
-    async fn install_outbound(
-        &self,
-        mut out: tokio::net::unix::OwnedWriteHalf,
-    ) -> Option<tokio::net::unix::OwnedWriteHalf> {
+    async fn install_outbound(&self, mut out: IpcWriteHalf) -> Option<IpcWriteHalf> {
         let mut pending = self.pending.lock().await;
         while let Some(line) = pending.pop_front() {
             if out.write_all(&line).await.is_err() || out.flush().await.is_err() {
@@ -533,7 +530,7 @@ async fn fanout_agent_stdout(
 /// outstanding-requests map; without that, the cancellation-on-detach
 /// sweep wouldn't know which ids the daemon has already answered.
 async fn handle_connection(
-    stream: UnixStream,
+    stream: IpcStream,
     shared: Arc<RunnerShared>,
     agent_stdin: Arc<Mutex<tokio::process::ChildStdin>>,
     session_id: String,

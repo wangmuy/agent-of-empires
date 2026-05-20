@@ -28,6 +28,7 @@ pub mod sandbox;
 pub mod state;
 pub mod supervisor;
 pub mod terminal_handler;
+pub mod transport;
 pub mod worker_registry;
 
 pub use agent_registry::{AgentRegistry, AgentSpec};

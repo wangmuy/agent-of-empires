@@ -613,14 +613,19 @@ fn build_hook_command(
         #[cfg(unix)]
         if matches!(target, HookTarget::Local { .. }) {
             use std::os::unix::process::CommandExt;
-            // SAFETY: setsid is async-signal-safe per POSIX, which is the only
-            // requirement for pre_exec closures.
             unsafe {
                 command.pre_exec(|| {
                     nix::unistd::setsid().map_err(std::io::Error::other)?;
                     Ok(())
                 });
             }
+        }
+        #[cfg(windows)]
+        if matches!(target, HookTarget::Local { .. }) {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+            const DETACHED_PROCESS: u32 = 0x00000008;
+            command.creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS);
         }
     }
 
@@ -1246,6 +1251,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn test_normalize_path_symlink() {
         let tmp = tempfile::tempdir().unwrap();
         let real_dir = tmp.path().join("real");
@@ -1307,7 +1313,9 @@ mod tests {
     ///   2. `GIT_TERMINAL_PROMPT=0` is exported, so git fails fast with a
     ///      clean error instead of falling back to a tty prompt
     ///   3. `GIT_ASKPASS` / `SSH_ASKPASS` are defanged
+    #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn streamed_hook_detached_from_tty() {
         let tmp = tempfile::tempdir().unwrap();
         let probe = r#"
@@ -1355,7 +1363,9 @@ mod tests {
     /// `aoe add` from a real shell can still answer interactive prompts. We
     /// only verify the env vars are NOT forced here (stdin may or may not be
     /// a TTY depending on how tests are launched).
+    #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn captured_hook_does_not_force_git_env() {
         let tmp = tempfile::tempdir().unwrap();
         let probe = "echo \"GIT_TERMINAL_PROMPT=${GIT_TERMINAL_PROMPT:-unset}\" > out.txt";
@@ -1422,7 +1432,9 @@ mod tests {
     /// on_destroy hooks invoked from the TUI/web (via session::deletion) must
     /// also detach from the controlling terminal. Verifies the new
     /// `detach_tty` flag on `execute_hooks_best_effort` actually flows through.
+    #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn best_effort_hook_detaches_when_requested() {
         let tmp = tempfile::tempdir().unwrap();
         let probe = "echo \"GIT_TERMINAL_PROMPT=${GIT_TERMINAL_PROMPT:-unset}\" > out.txt";
@@ -1440,7 +1452,9 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
+    #[serial_test::serial]
     fn best_effort_hook_attached_for_cli() {
         let tmp = tempfile::tempdir().unwrap();
         let probe = "echo \"GIT_TERMINAL_PROMPT=${GIT_TERMINAL_PROMPT:-unset}\" > out.txt";
