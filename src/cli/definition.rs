@@ -56,6 +56,10 @@ pub struct Cli {
     #[arg(long, global = true, env = "AOE_DAEMON_URL")]
     pub daemon_url: Option<String>,
 
+    /// Path to the tmux binary. Detected from PATH by default.
+    #[arg(long, global = true, env = "AOE_TMUX_PATH")]
+    pub tmux_path: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<Commands>,
 }

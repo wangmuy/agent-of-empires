@@ -24,8 +24,10 @@ pub mod test_support {
 
 use std::collections::HashMap;
 use std::process::Command;
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 use std::time::{Duration, Instant};
+
+static TMUX_BINARY: OnceLock<String> = OnceLock::new();
 
 // Debug builds use `aoe_dev_*` prefixes so `cargo run` and an installed
 // release `aoe` can coexist on the same tmux server without seeing each
@@ -46,11 +48,17 @@ pub const CONTAINER_TERMINAL_PREFIX: &str = if cfg!(debug_assertions) {
     "aoe_cterm_"
 };
 
+/// Set the tmux binary path. Call once at startup before any tmux operations.
+pub fn set_tmux_binary(path: String) {
+    let _ = TMUX_BINARY.set(path);
+}
+
 /// Create a `Command` for tmux with platform-appropriate environment.
 /// On Windows (MSYS2), sets `MSYS=noglob` to prevent the MSYS2 runtime from
 /// stripping curly braces in tmux format strings like `#{pane_current_command}`.
 pub fn tmux_command() -> Command {
-    let mut cmd = Command::new("tmux");
+    let binary = TMUX_BINARY.get().map(|s| s.as_str()).unwrap_or("tmux");
+    let mut cmd = Command::new(binary);
     #[cfg(windows)]
     cmd.env("MSYS", "noglob");
     cmd

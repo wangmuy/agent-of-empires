@@ -57,6 +57,10 @@ async fn main() -> Result<()> {
         }
     }
 
+    if let Some(path) = &cli.tmux_path {
+        agent_of_empires::tmux::set_tmux_binary(path.clone());
+    }
+
     // Detect drift between release-build state and dev-build state BEFORE
     // anything below calls `get_app_dir()` (which would auto-create the dev
     // dir and silently flip the trigger condition for the rest of this
