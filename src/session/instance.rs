@@ -1949,6 +1949,18 @@ fn wrap_command_ignore_suspend(cmd: &str) -> String {
     // pwsh): bash's login scripts won't contain the user's PATH setup and -l
     // may reset the inherited PATH that already has the correct entries.
     let flag = if user == posix { "-lc" } else { "-c" };
+    // On Windows, the command runs inside a tmux pane (MSYS2 environment).
+    // MSYS2 translates SHELL to a Windows path (e.g. D:\msys64\usr\bin\bash.exe)
+    // for native processes, but tmux's shell can't exec Windows paths. Use
+    // just the basename so tmux's MSYS2 PATH resolves it.
+    #[cfg(windows)]
+    let posix = {
+        std::path::Path::new(&posix)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("bash")
+            .to_string()
+    };
     format!(
         "exec {} {} 'stty susp undef; exec env {}'",
         posix, flag, escaped
