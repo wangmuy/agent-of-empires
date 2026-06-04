@@ -364,7 +364,9 @@ impl App {
         self.draw(terminal)?;
 
         // Refresh tmux session cache
+        let t0 = std::time::Instant::now();
         crate::tmux::refresh_session_cache();
+        tracing::info!("refresh_session_cache() took {:?}", t0.elapsed());
 
         // Spawn async update check
         let settings = get_update_settings();
@@ -446,6 +448,7 @@ impl App {
                 event = self.event_stream.as_mut().expect("event_stream missing").next() => {
                     match event {
                         Some(Ok(Event::Key(key))) => {
+                            tracing::debug!("key event received: {:?}, wants_paste_burst={}", key.code, self.home.wants_paste_burst());
                             // Paste-burst detector for VoiceInk + Mosh ergonomics.
                             // Mosh strips bracketed-paste markers, so pasted
                             // dictation arrives as a stream of individual KeyEvents
@@ -465,7 +468,7 @@ impl App {
                             // in `pending_paste` and leaves the dialog empty.
                             // CI caught this regression with e2e harnesses
                             // that type fast enough to trip the burst.
-                            if self.home.wants_paste_burst() && Self::is_burst_candidate(&key) {
+                            if !cfg!(windows) && self.home.wants_paste_burst() && Self::is_burst_candidate(&key) {
                                 let first_char = Self::burst_char_for(&key)
                                     .expect("is_burst_candidate guarantees burst_char_for returns Some");
                                 let mut burst_str = String::new();
@@ -473,10 +476,15 @@ impl App {
                                 let mut burst_keys: Vec<KeyEvent> = vec![key];
                                 let mut deferred: Option<Event> = None;
                                 loop {
+                                    let burst_wait_start = std::time::Instant::now();
                                     let next = tokio::time::timeout(
                                         Duration::from_millis(PASTE_BURST_INTER_KEY_MS),
                                         self.event_stream.as_mut().expect("event_stream missing").next(),
                                     ).await;
+                                    tracing::debug!(
+                                        "paste-burst timeout wait took {:?} (requested {}ms)",
+                                        burst_wait_start.elapsed(), PASTE_BURST_INTER_KEY_MS
+                                    );
                                     match next {
                                         Ok(Some(Ok(Event::Key(k)))) if Self::is_burst_candidate(&k) => {
                                             if let Some(c) = Self::burst_char_for(&k) {

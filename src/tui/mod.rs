@@ -69,6 +69,7 @@ pub async fn run(profile: &str, startup_warning: Option<String>) -> Result<()> {
     }
 
     // Check for tmux
+    let t0 = std::time::Instant::now();
     if !crate::tmux::is_tmux_available() {
         eprintln!("Error: tmux not found in PATH");
         eprintln!();
@@ -78,12 +79,16 @@ pub async fn run(profile: &str, startup_warning: Option<String>) -> Result<()> {
         eprintln!("  pacman -S tmux        # Arch");
         std::process::exit(1);
     }
+    tracing::info!("is_tmux_available() took {:?}", t0.elapsed());
 
     // Check for coding tools (no-agents case is handled inside the TUI)
+    let t0 = std::time::Instant::now();
     let available_tools = crate::tmux::AvailableTools::detect();
+    tracing::info!("AvailableTools::detect() took {:?}", t0.elapsed());
 
     // If version changed, refresh the update cache before showing TUI.
     // This ensures we have release notes for the changelog dialog.
+    let t0 = std::time::Instant::now();
     if check_version_change()?.is_some() {
         let settings = get_update_settings();
         if settings.check_enabled {
@@ -96,6 +101,7 @@ pub async fn run(profile: &str, startup_warning: Option<String>) -> Result<()> {
             .await;
         }
     }
+    tracing::info!("version change check took {:?}", t0.elapsed());
 
     // Bail early if stdin is not a terminal. Running without a tty would
     // cause the event loop to busy-loop after the parent terminal dies.

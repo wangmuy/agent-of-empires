@@ -217,22 +217,29 @@ pub(crate) fn is_agent_available(agent: &crate::agents::AgentDef) -> bool {
     use crate::agents::DetectionMethod;
     match &agent.detection {
         DetectionMethod::Which(binary) => {
-            // First try direct `which` (fast path).
-            let direct = Command::new("which")
-                .arg(binary)
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false);
-            if direct {
-                return true;
+            // On Windows, use the `which` crate for in-process PATH lookup
+            // instead of spawning a subprocess (~200ms each on MSYS2).
+            #[cfg(windows)]
+            {
+                which::which(binary).is_ok()
             }
-            // Fall back to a login shell so version-manager PATHs (NVM, etc.) are loaded.
-            let shell = crate::session::user_shell();
-            Command::new(&shell)
-                .args(["-lc", &format!("which {}", binary)])
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false)
+            #[cfg(not(windows))]
+            {
+                let direct = Command::new("which")
+                    .arg(binary)
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false);
+                if direct {
+                    return true;
+                }
+                let shell = crate::session::user_shell();
+                Command::new(&shell)
+                    .args(["-lc", &format!("which {}", binary)])
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false)
+            }
         }
         DetectionMethod::RunWithArg(binary, arg) => {
             if Command::new(binary)
@@ -243,12 +250,19 @@ pub(crate) fn is_agent_available(agent: &crate::agents::AgentDef) -> bool {
             {
                 return true;
             }
-            let shell = crate::session::user_shell();
-            Command::new(&shell)
-                .args(["-lc", &format!("{} {}", binary, arg)])
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false)
+            #[cfg(windows)]
+            {
+                false
+            }
+            #[cfg(not(windows))]
+            {
+                let shell = crate::session::user_shell();
+                Command::new(&shell)
+                    .args(["-lc", &format!("{} {}", binary, arg)])
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false)
+            }
         }
     }
 }
@@ -262,7 +276,17 @@ impl AvailableTools {
     pub fn detect() -> Self {
         let mut available: Vec<String> = crate::agents::AGENTS
             .iter()
-            .filter(|a| is_agent_available(a))
+            .filter(|a| {
+                let t = std::time::Instant::now();
+                let result = is_agent_available(a);
+                tracing::info!(
+                    "is_agent_available({}) = {} took {:?}",
+                    a.name,
+                    result,
+                    t.elapsed()
+                );
+                result
+            })
             .map(|a| a.name.to_string())
             .collect();
 
