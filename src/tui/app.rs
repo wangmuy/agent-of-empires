@@ -84,6 +84,14 @@ pub struct App {
     /// it back on when the surface dismisses. Default true to match the
     /// startup `EnableMouseCapture` in `tui::run`.
     mouse_captured: bool,
+    /// Set after returning from a child process (tmux attach). On Windows/
+    /// MSYS2, the detach keystroke (e.g. 'd' from ctrl-b d) leaks into the
+    /// terminal input buffer with variable latency (200-700ms+). The MSYS2
+    /// PTY can deliver the leaked key multiple times. We suppress the first
+    /// unmodified key event and any repeated instances of the same key that
+    /// follow within a short window.
+    #[cfg(windows)]
+    suppress_after_child: Option<(std::time::Instant, Option<KeyCode>)>,
     /// Set by `Action::OpenCockpit` so the async main loop can pick it
     /// up and enter the cockpit view (which needs `event_stream` access
     /// the sync `execute_action` can't lend out).
@@ -198,6 +206,8 @@ impl App {
             update_bar_dismissed: false,
             event_stream: Some(EventStream::new()),
             mouse_captured: true,
+            #[cfg(windows)]
+            suppress_after_child: None,
             #[cfg(feature = "serve")]
             pending_cockpit_open: None,
         })
@@ -282,18 +292,60 @@ impl App {
         self.event_stream.take();
 
         let result = f();
+        tracing::debug!("child process exited, re-entering TUI mode");
+
+        // Diagnostic: check if any bytes are pending on stdin right after child exit.
+        #[cfg(windows)]
+        {
+            use std::io::Read;
+            use std::os::windows::io::AsRawHandle;
+            let stdin = std::io::stdin();
+            let handle = stdin.as_raw_handle();
+            let mut bytes_avail: u32 = 0;
+            let pipe_result = unsafe {
+                windows_sys::Win32::System::Pipes::PeekNamedPipe(
+                    handle as _,
+                    std::ptr::null_mut(),
+                    0,
+                    std::ptr::null_mut(),
+                    &mut bytes_avail,
+                    std::ptr::null_mut(),
+                )
+            };
+            tracing::debug!(
+                "stdin after child exit: PeekNamedPipe result={}, bytes_avail={}",
+                pipe_result,
+                bytes_avail
+            );
+            if bytes_avail > 0 {
+                let mut buf = vec![0u8; bytes_avail as usize];
+                if let Ok(n) = stdin.lock().read(&mut buf) {
+                    tracing::debug!("drained {} bytes from stdin: {:?}", n, &buf[..n]);
+                }
+            }
+        }
+
+        crossterm::terminal::enable_raw_mode()?;
+
+        // On Windows/MSYS2, keystrokes from the tmux detach sequence (e.g. the
+        // 'd' in ctrl-b d) leak into the terminal input buffer because the MSYS2
+        // PTY layer re-delivers them to the parent after the child exits.
+        #[cfg(windows)]
+        {
+            self.suppress_after_child = Some((std::time::Instant::now(), None));
+        }
 
         // Recreate the event stream with a fresh reader before re-entering
         // the event loop.
         self.event_stream = Some(EventStream::new());
 
-        crossterm::terminal::enable_raw_mode()?;
         crossterm::execute!(
             terminal.backend_mut(),
             crossterm::terminal::EnterAlternateScreen,
             EnableBracketedPaste,
             crossterm::cursor::Hide
         )?;
+
         // Defer mouse-capture restore to sync_mouse_capture so we don't
         // briefly enable it only to disable again when the user returned
         // to the serve view.
@@ -449,6 +501,37 @@ impl App {
                     match event {
                         Some(Ok(Event::Key(key))) => {
                             tracing::debug!("key event received: {:?}, wants_paste_burst={}", key.code, self.home.wants_paste_burst());
+                            #[cfg(windows)]
+                            if let Some((child_exit_time, ref leaked_key)) = self.suppress_after_child {
+                                let elapsed = child_exit_time.elapsed();
+                                if elapsed < Duration::from_secs(2) && key.modifiers.is_empty() {
+                                    match leaked_key {
+                                        None => {
+                                            // First key after child exit: always suppress
+                                            tracing::debug!(
+                                                "suppressed leaked key {:?} ({}ms after child exit)",
+                                                key.code, elapsed.as_millis()
+                                            );
+                                            self.suppress_after_child = Some((child_exit_time, Some(key.code)));
+                                            continue;
+                                        }
+                                        Some(prev_code) if *prev_code == key.code => {
+                                            // Same key repeated: also suppress (double-leak)
+                                            tracing::debug!(
+                                                "suppressed repeated leaked key {:?} ({}ms after child exit)",
+                                                key.code, elapsed.as_millis()
+                                            );
+                                            continue;
+                                        }
+                                        _ => {
+                                            // Different key: user is interacting, stop suppression
+                                            self.suppress_after_child = None;
+                                        }
+                                    }
+                                } else {
+                                    self.suppress_after_child = None;
+                                }
+                            }
                             // Paste-burst detector for VoiceInk + Mosh ergonomics.
                             // Mosh strips bracketed-paste markers, so pasted
                             // dictation arrives as a stream of individual KeyEvents
